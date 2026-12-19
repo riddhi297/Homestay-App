@@ -1,0 +1,6 @@
+{
+  "name": "Homestay Manager",
+  "description": "Family homestay guest manager for searching past visitors, tracking visit histories, and registering new stays.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

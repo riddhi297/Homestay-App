@@ -1,0 +1,97 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated family member profile and active homestay pointer.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the user." },
+        "displayName": { "type": "string", "description": "Display name from Google account." },
+        "email": { "type": "string", "description": "Lowercase verified Google email." },
+        "activeHomestayId": { "type": "string", "description": "Currently selected shared homestay document ID." },
+        "language": { "type": "string", "enum": ["en", "mr"], "description": "Preferred UI language code." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "displayName", "language", "createdAt", "updatedAt"]
+    },
+    "Homestay": {
+      "title": "Homestay",
+      "description": "Shared family homestay workspace accessible by up to 5 authorized family members.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "description": "Immutable Firebase Auth UID of the creator." },
+        "name": { "type": "string", "description": "Homestay name (English or Marathi)." },
+        "memberUids": { "type": "array", "description": "Authorized family member UIDs (max 5)." },
+        "allowedEmails": { "type": "array", "description": "Lowercase authorized family Google emails (max 5)." },
+        "defaultLanguage": { "type": "string", "enum": ["en", "mr"], "description": "Default language for the homestay." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." }
+      },
+      "required": ["ownerId", "name", "memberUids", "allowedEmails", "defaultLanguage", "createdAt", "updatedAt"]
+    },
+    "Guest": {
+      "title": "Guest",
+      "description": "A guest or family profile belonging to a homestay. Separate from individual visits.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "UID of the family member who created this guest profile." },
+        "memberUids": { "type": "array", "description": "Denormalized authorized family member UIDs for fast rule checks." },
+        "allowedEmails": { "type": "array", "description": "Denormalized authorized family Google emails." },
+        "name": { "type": "string", "description": "Guest or family name in English or Marathi." },
+        "familyName": { "type": "string", "description": "Optional surname or family name." },
+        "nameMarathi": { "type": "string", "description": "Optional guest or family name in Marathi script." },
+        "city": { "type": "string", "description": "City or hometown in English or Marathi." },
+        "phone": { "type": "string", "description": "Optional contact phone number." },
+        "notes": { "type": "string", "description": "Additional preferences or notes about the guest." },
+        "sampleData": { "type": "boolean", "description": "True if this is demonstration data kept separate from real records." },
+        "visitCount": { "type": "integer", "description": "Total recorded visits linked to this guest." },
+        "totalBillAmount": { "type": "integer", "description": "Total bill received in INR across all visits." },
+        "lastVisitDate": { "type": "string", "description": "Most recent check-in date in YYYY-MM-DD format." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "memberUids", "allowedEmails", "name", "city", "sampleData", "visitCount", "lastVisitDate", "createdAt", "updatedAt"]
+    },
+    "Visit": {
+      "title": "Visit",
+      "description": "A single homestay visit linked relationally to a Guest profile via guestId.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "UID of the family member who logged this visit." },
+        "memberUids": { "type": "array", "description": "Denormalized authorized family member UIDs." },
+        "allowedEmails": { "type": "array", "description": "Denormalized authorized family Google emails." },
+        "guestId": { "type": "string", "description": "Document ID of the associated Guest profile." },
+        "guestName": { "type": "string", "description": "Denormalized guest name for quick display." },
+        "guestCity": { "type": "string", "description": "Denormalized guest city for quick display and search." },
+        "checkInDate": { "type": "string", "description": "Check-in date in YYYY-MM-DD format." },
+        "checkOutDate": { "type": "string", "description": "Check-out date in YYYY-MM-DD format." },
+        "guestCount": { "type": "integer", "description": "Number of people in the visiting party." },
+        "billAmount": { "type": "integer", "description": "Total bill received in INR for this visit." },
+        "notes": { "type": "string", "description": "Optional notes for this stay." },
+        "sampleData": { "type": "boolean", "description": "True if this is demonstration data kept separate from real records." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "memberUids", "allowedEmails", "guestId", "guestName", "guestCity", "checkInDate", "checkOutDate", "guestCount", "sampleData", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user profile and active homestay reference."
+    },
+    "/homestays/{homestayId}": {
+      "schema": { "$ref": "#/entities/Homestay" },
+      "description": "Shared family homestay record with authorized member UIDs and emails."
+    },
+    "/homestays/{homestayId}/guests/{guestId}": {
+      "schema": { "$ref": "#/entities/Guest" },
+      "description": "Guest and family profiles scoped to a shared homestay."
+    },
+    "/homestays/{homestayId}/visits/{visitId}": {
+      "schema": { "$ref": "#/entities/Visit" },
+      "description": "Individual stay records linked to guest profiles via guestId."
+    }
+  }
+}

@@ -1,0 +1,268 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: deny all access by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Shared Helpers ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function hasVerifiedEmail() {
+      return isSignedIn() &&
+        ('email' in request.auth.token) &&
+        request.auth.token.email is string &&
+        request.auth.token.email_verified == true;
+    }
+
+    function userEmailLower() {
+      return request.auth.token.email.lower();
+    }
+
+    function isMemberOfDoc(data) {
+      return isSignedIn() && (
+        (data.memberUids is list && request.auth.uid in data.memberUids) ||
+        (hasVerifiedEmail() && data.allowedEmails is list && userEmailLower() in data.allowedEmails)
+      );
+    }
+
+    function isValidStringList(listVal, maxItems) {
+      return listVal is list &&
+        listVal.size() >= 1 &&
+        listVal.size() <= maxItems &&
+        listVal[0] is string;
+    }
+
+    function isValidOptionalString(data, key, maxLen) {
+      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isValidIsoDate(val) {
+      return val is string && val.size() == 10 && val.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+    }
+
+    // --- Entity Validators ---
+    function isValidUserProfile(data, userId) {
+      return data.userId is string && data.userId == userId &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120 &&
+        isValidOptionalString(data, 'email', 160) &&
+        isValidOptionalString(data, 'activeHomestayId', 128) &&
+        data.language is string && data.language in ['en', 'mr'] &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidHomestay(data) {
+      return data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+        isValidStringList(data.memberUids, 5) &&
+        data.ownerId in data.memberUids &&
+        isValidStringList(data.allowedEmails, 5) &&
+        data.defaultLanguage is string && data.defaultLanguage in ['en', 'mr'] &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidGuest(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+        isValidStringList(data.memberUids, 5) &&
+        isValidStringList(data.allowedEmails, 5) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+        isValidOptionalString(data, 'familyName', 100) &&
+        isValidOptionalString(data, 'nameMarathi', 120) &&
+        data.city is string && data.city.size() <= 100 &&
+        isValidOptionalString(data, 'phone', 30) &&
+        isValidOptionalString(data, 'notes', 1000) &&
+        data.sampleData is bool &&
+        data.visitCount is int && data.visitCount >= 0 && data.visitCount <= 10000 &&
+        (!('totalBillAmount' in data) || (data.totalBillAmount is int && data.totalBillAmount >= 0 && data.totalBillAmount <= 100000000)) &&
+        data.lastVisitDate is string &&
+        (data.lastVisitDate == '' || isValidIsoDate(data.lastVisitDate)) &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidVisit(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+        isValidStringList(data.memberUids, 5) &&
+        isValidStringList(data.allowedEmails, 5) &&
+        data.guestId is string && isValidId(data.guestId) &&
+        data.guestName is string && data.guestName.size() >= 1 && data.guestName.size() <= 120 &&
+        data.guestCity is string && data.guestCity.size() <= 100 &&
+        isValidIsoDate(data.checkInDate) &&
+        isValidIsoDate(data.checkOutDate) &&
+        data.guestCount is int && data.guestCount >= 1 && data.guestCount <= 50 &&
+        (!('billAmount' in data) || (data.billAmount is int && data.billAmount >= 0 && data.billAmount <= 10000000)) &&
+        isValidOptionalString(data, 'notes', 1000) &&
+        data.sampleData is bool &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    // --- /users/{userId} (strictly owner-only) ---
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+      allow list: if false;
+
+      allow create: if isSignedIn() &&
+        isValidId(userId) &&
+        request.auth.uid == userId &&
+        incoming().keys().hasAll(['userId', 'displayName', 'language', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['userId', 'displayName', 'email', 'activeHomestayId', 'language', 'createdAt', 'updatedAt']) &&
+        isValidUserProfile(incoming(), userId);
+
+      allow update: if isSignedIn() &&
+        isValidId(userId) &&
+        request.auth.uid == userId &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'activeHomestayId', 'language', 'updatedAt']);
+
+      allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+    }
+
+    // --- /homestays/{homestayId} (shared family workspace, max 5 authorized accounts) ---
+    match /homestays/{homestayId} {
+      allow get: if isSignedIn() && isValidId(homestayId) && isMemberOfDoc(existing());
+      allow list: if isSignedIn() && (
+        request.auth.uid in resource.data.memberUids ||
+        (hasVerifiedEmail() && userEmailLower() in resource.data.allowedEmails)
+      );
+
+      allow create: if isSignedIn() &&
+        isValidId(homestayId) &&
+        incoming().keys().hasAll(['ownerId', 'name', 'memberUids', 'allowedEmails', 'defaultLanguage', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['ownerId', 'name', 'memberUids', 'allowedEmails', 'defaultLanguage', 'createdAt', 'updatedAt']) &&
+        isValidHomestay(incoming()) &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().memberUids == [request.auth.uid];
+
+      allow update: if isSignedIn() &&
+        isValidId(homestayId) &&
+        isValidHomestay(incoming()) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        (
+          // Branch 1: Owner updates homestay name, language, or authorized family emails/UIDs
+          (
+            request.auth.uid == existing().ownerId &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'allowedEmails', 'memberUids', 'defaultLanguage', 'updatedAt'])
+          ) ||
+          // Branch 2: Invited family member with verified email joins memberUids
+          (
+            hasVerifiedEmail() &&
+            userEmailLower() in existing().allowedEmails &&
+            request.auth.uid in incoming().memberUids &&
+            incoming().memberUids.hasAll(existing().memberUids) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt'])
+          ) ||
+          // Branch 3: Active member updates display name or default language
+          (
+            request.auth.uid in existing().memberUids &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'defaultLanguage', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isSignedIn() && isValidId(homestayId) && request.auth.uid == existing().ownerId;
+
+      // --- /homestays/{homestayId}/guests/{guestId} ---
+      match /guests/{guestId} {
+        allow get: if isSignedIn() && isValidId(homestayId) && isValidId(guestId) && isMemberOfDoc(existing());
+        allow list: if isSignedIn() && (
+          request.auth.uid in resource.data.memberUids ||
+          (hasVerifiedEmail() && userEmailLower() in resource.data.allowedEmails)
+        );
+
+        allow create: if isSignedIn() &&
+          isValidId(homestayId) &&
+          isValidId(guestId) &&
+          incoming().keys().hasAll(['userId', 'memberUids', 'allowedEmails', 'name', 'city', 'sampleData', 'visitCount', 'lastVisitDate', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'memberUids', 'allowedEmails', 'name', 'familyName', 'nameMarathi', 'city', 'phone', 'notes', 'sampleData', 'visitCount', 'totalBillAmount', 'lastVisitDate', 'createdAt', 'updatedAt']) &&
+          isValidGuest(incoming()) &&
+          incoming().userId == request.auth.uid &&
+          request.auth.uid in incoming().memberUids &&
+          exists(/databases/$(database)/documents/homestays/$(homestayId)) &&
+          (
+            request.auth.uid in get(/databases/$(database)/documents/homestays/$(homestayId)).data.memberUids ||
+            (hasVerifiedEmail() && userEmailLower() in get(/databases/$(database)/documents/homestays/$(homestayId)).data.allowedEmails)
+          );
+
+        allow update: if isSignedIn() &&
+          isValidId(homestayId) &&
+          isValidId(guestId) &&
+          isValidGuest(incoming()) &&
+          incoming().userId == existing().userId &&
+          incoming().sampleData == existing().sampleData &&
+          incoming().createdAt == existing().createdAt &&
+          (
+            // Branch 1: Active family member updates guest details or visit summary
+            (
+              isMemberOfDoc(existing()) &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'name', 'familyName', 'nameMarathi', 'city', 'phone', 'notes',
+                'visitCount', 'totalBillAmount', 'lastVisitDate', 'memberUids', 'allowedEmails', 'updatedAt'
+              ])
+            )
+          );
+
+        allow delete: if isSignedIn() && isValidId(homestayId) && isValidId(guestId) && isMemberOfDoc(existing());
+      }
+
+      // --- /homestays/{homestayId}/visits/{visitId} ---
+      match /visits/{visitId} {
+        allow get: if isSignedIn() && isValidId(homestayId) && isValidId(visitId) && isMemberOfDoc(existing());
+        allow list: if isSignedIn() && (
+          request.auth.uid in resource.data.memberUids ||
+          (hasVerifiedEmail() && userEmailLower() in resource.data.allowedEmails)
+        );
+
+        allow create: if isSignedIn() &&
+          isValidId(homestayId) &&
+          isValidId(visitId) &&
+          incoming().keys().hasAll(['userId', 'memberUids', 'allowedEmails', 'guestId', 'guestName', 'guestCity', 'checkInDate', 'checkOutDate', 'guestCount', 'sampleData', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'memberUids', 'allowedEmails', 'guestId', 'guestName', 'guestCity', 'checkInDate', 'checkOutDate', 'guestCount', 'billAmount', 'notes', 'sampleData', 'createdAt', 'updatedAt']) &&
+          isValidVisit(incoming()) &&
+          incoming().userId == request.auth.uid &&
+          request.auth.uid in incoming().memberUids &&
+          exists(/databases/$(database)/documents/homestays/$(homestayId)) &&
+          (
+            request.auth.uid in get(/databases/$(database)/documents/homestays/$(homestayId)).data.memberUids ||
+            (hasVerifiedEmail() && userEmailLower() in get(/databases/$(database)/documents/homestays/$(homestayId)).data.allowedEmails)
+          );
+
+        allow update: if isSignedIn() &&
+          isValidId(homestayId) &&
+          isValidId(visitId) &&
+          isValidVisit(incoming()) &&
+          incoming().userId == existing().userId &&
+          incoming().guestId == existing().guestId &&
+          incoming().sampleData == existing().sampleData &&
+          incoming().createdAt == existing().createdAt &&
+          isMemberOfDoc(existing()) &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'guestName', 'guestCity', 'checkInDate', 'checkOutDate',
+            'guestCount', 'billAmount', 'notes', 'memberUids', 'allowedEmails', 'updatedAt'
+          ]);
+
+        allow delete: if isSignedIn() && isValidId(homestayId) && isValidId(visitId) && isMemberOfDoc(existing());
+      }
+    }
+  }
+}
